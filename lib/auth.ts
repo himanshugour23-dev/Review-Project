@@ -26,7 +26,7 @@ export const authOptions: NextAuthOptions = {
         await connectToDatabase();
 
         const provider = account?.provider as "google" | "github";
-        const providerId = account?.providerAccountId;
+        const providerId = account?.providerAccountId; 
 
         if (!provider || !providerId) return false;
 
@@ -53,7 +53,7 @@ export const authOptions: NextAuthOptions = {
     },
 
     async jwt({ token, account, user }) {
-
+      await connectToDatabase();
       if (user && (user as any).dbUserId) {
         token.userId = (user as any).dbUserId;
       }

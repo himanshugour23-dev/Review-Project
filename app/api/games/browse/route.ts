@@ -1,26 +1,17 @@
-
+import {cachedPage , CACHED_PAGES} from "@/lib/cache";
 import { NextRequest, NextResponse } from "next/server";
 import { connectToDatabase } from "@/lib/db";
 import IGDBGame from "@/models/igdbGames";
-
+import { overlayStats } from "@/lib/gameStats";
 export async function GET(req: NextRequest) {
   try {
-    await connectToDatabase();
     const { searchParams } = req.nextUrl;
-    const parsePositiveInt = (
-      value: string | null,
-      fallback: number
-    ) => {
+    const parsePositiveInt = ( value: string | null,fallback: number) => {
       const parsed = Number(value);
-      return Number.isSafeInteger(parsed) && parsed > 0
-        ? parsed
-        : fallback;
+      return Number.isSafeInteger(parsed) && parsed > 0 ? parsed: fallback;
     };
 
-    const page = parsePositiveInt(
-      searchParams.get("page"),
-      1
-    );
+    const page = parsePositiveInt( searchParams.get("page"),1);
 
     const limit = Math.min(
       parsePositiveInt(searchParams.get("limit"), 20),
@@ -29,6 +20,8 @@ export async function GET(req: NextRequest) {
 
     const skip = (page - 1) * limit;
 
+    const load = async() =>{
+      await connectToDatabase();
     const [games, total] = await Promise.all([
       IGDBGame.aggregate([
         {
@@ -107,14 +100,18 @@ export async function GET(req: NextRequest) {
       IGDBGame.countDocuments(),
     ]);
     const totalPages = Math.ceil(total / limit);
-    return NextResponse.json({
+    return{
       page,
       limit,
       total,
       totalPages,
       hasNextPage: page < totalPages,
       games,
-    });
+     };
+  }
+    const data = page <= CACHED_PAGES ? await cachedPage(`browse:${page}:${limit}`, load) : await load();
+    data.games = await overlayStats(data.games);
+    return NextResponse.json(data);
   } catch (error) {
     console.error("Browse API error:", error);
 

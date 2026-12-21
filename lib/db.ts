@@ -1,6 +1,5 @@
 
 import mongoose from "mongoose";
-
 const MONGO_URI = process.env.MONGO_URI!;
 
 if (!MONGO_URI) {
@@ -33,6 +32,7 @@ export async function connectToDatabase() {
       family: 4, 
     });
   }
+
   try {
     cached.conn = await cached.promise;
   } catch (error) {

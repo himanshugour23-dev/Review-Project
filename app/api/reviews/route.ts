@@ -6,6 +6,9 @@ import { getToken } from "next-auth/jwt";
 import mongoose from "mongoose";
 import { cookies } from "next/headers";
 import { NextResponse ,NextRequest } from "next/server";
+import { ensureStats, bumpStats, getStats } from "@/lib/gameStats";
+import { invalidateComments, invalidateGame } from "@/lib/gameCache";
+
 export async function POST(req:NextRequest){
 
     try {
@@ -42,7 +45,15 @@ export async function POST(req:NextRequest){
 
          const gameObjectId = new mongoose.Types.ObjectId(gameId);
 
-         await Review.findOneAndUpdate(
+         // Seed Redis counters from the game's current numbers (once, before the write).
+         const reviewCountBefore = game.reviewCount ?? 0;
+         const ready = await ensureStats(game.igdbId, async () => ({
+            n: reviewCountBefore,
+            s: Math.round((game.averageRating ?? 0) * reviewCountBefore * 2) / 2,
+         }));
+
+         // new:false returns the OLD review (null if this one was just created).
+         const previous = await Review.findOneAndUpdate(
             {userId: user._id,
             gameId: gameObjectId
               },
@@ -52,38 +63,64 @@ export async function POST(req:NextRequest){
             },
             {
                 upsert : true , 
-                new : true ,
+                new : false ,
                 runValidators : true
             }
          )
 
          console.log("review taken or updated successfully") ;
-         
-        const stats = await Review.aggregate([
-            { $match: { gameId: gameObjectId } },
-            {
-                $group: {
-                _id: "$gameId",
-                averageRating: { $avg: "$rating" },
-                reviewCount: { $sum: 1 }
+
+         // Mongo write succeeded -> now update the counters.
+         // create: +1 review, +rating | edit: only the difference
+         let applied = false;
+         if (ready) {
+            applied = await bumpStats(
+                game.igdbId,
+                previous
+                  ? { s: rating - (previous.rating ?? 0) }
+                  : { n: 1, s: rating }
+            );
+         }
+
+         // Fallback: Redis unavailable -> old behaviour (recompute and save to DB)
+         if (!applied) {
+            const stats = await Review.aggregate([
+                { $match: { gameId: gameObjectId } },
+                {
+                    $group: {
+                    _id: "$gameId",
+                    averageRating: { $avg: "$rating" },
+                    reviewCount: { $sum: 1 }
+                    }
                 }
-            }
-            ]);
+                ]);
 
-         await igdbGames.findOneAndUpdate({
-            _id : gameObjectId,    
-         },
-        {
-            averageRating :  stats[0]?.averageRating ?? 0,
-            reviewCount :  stats[0]?.reviewCount ??  0
-        })
+            await igdbGames.findOneAndUpdate({
+                _id : gameObjectId,    
+            },
+            {
+                averageRating :  stats[0]?.averageRating ?? 0,
+                reviewCount :  stats[0]?.reviewCount ??  0
+            })
 
-    return NextResponse.json({success : true})
+            // the cached game copy holds the old numbers
+            await invalidateGame(String(game.slug).toLowerCase());
+         }
+
+         // review list changed -> drop the cached list
+         await invalidateComments(String(gameObjectId));
+
+         const live = await getStats(game.igdbId);
+
+    return NextResponse.json({
+        success : true,
+        ...(live ? { reviewCount: live.reviewCount, averageRating: live.averageRating } : {}),
+    })
     }   catch (error) {
           console.error("Review API error:", error);
          return NextResponse.json(
           { error: "Something went wrong" },
-         { status: 500 }
+          { status: 500 }
     );
   }
 }

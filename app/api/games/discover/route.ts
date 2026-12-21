@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { connectToDatabase } from "@/lib/db";
 import IGDBGame from "@/models/igdbGames";
+import { cachedPage, CACHED_PAGES } from "@/lib/cache";
+import { overlayStats } from "@/lib/gameStats";
 type DiscoverType = "critics" | "most-loved";
 export async function GET(req: NextRequest) {
   try {
-    await connectToDatabase();
     const { searchParams } = req.nextUrl;
     const type = searchParams.get("type") ?? "critics";
     if (type !== "critics" && type !== "most-loved") {
@@ -35,7 +36,8 @@ export async function GET(req: NextRequest) {
     );
 
     const skip = (page - 1) * limit;
-
+    const load = async () => {
+      await connectToDatabase();
     const AFTER_2010 = new Date(
       "2011-01-01T00:00:00.000Z"
     );
@@ -113,7 +115,7 @@ export async function GET(req: NextRequest) {
 
     const totalPages = Math.ceil(total / limit);
 
-    return NextResponse.json({
+    return {
       type,
       page,
       limit,
@@ -121,7 +123,11 @@ export async function GET(req: NextRequest) {
       totalPages,
       hasNextPage: page < totalPages,
       games,
-    });
+    };
+  }; 
+  const data = page <= CACHED_PAGES ? await cachedPage(`discover:${type}:${page}:${limit}`, load) : await load(); 
+  data.games = await overlayStats(data.games);
+  return NextResponse.json(data);
   } catch (error) {
     console.error("Discover API error:", error);
 

@@ -1,88 +1,95 @@
+
 import { searchIGDBGames } from "@/lib/igdb";
 import { NextResponse } from "next/server";
 import { connectToDatabase } from "@/lib/db";
 import Game from "@/models/igdbGames";
+import { cachedSearch } from "@/lib/cache";
+import { overlayStats } from "@/lib/gameStats";
 export async function GET(req: Request) {
   try {
-    await connectToDatabase();
     const { searchParams } = new URL(req.url);
     const query = searchParams.get("query")?.trim();
+
     if (!query) {
       return NextResponse.json(
         { error: "No query provided" },
         { status: 400 }
       );
     }
-    const THIRTY_DAYS = 30 * 24 * 60 * 60 * 1000;
 
-    // Escape regex special characters for MongoDB search.
-    // Done By GPT 
-    const escapedQuery = query.replace(
-      /[.*+?^${}()|[\]\\]/g,
-      "\\$&"
-    );
+    const load = async () => {
+      await connectToDatabase();
 
-    const existingGames = await Game.find({
-      name: { $regex: escapedQuery, $options: "i" },
-    })
-      .sort({ igdbRating: -1 })
-      .limit(10)
-      .lean();
+      const THIRTY_DAYS = 30 * 24 * 60 * 60 * 1000;
 
-    // 2. Check whether cached results are fresh.
-    const isFresh = existingGames.length > 0 && existingGames.every(
-        (game) =>
-          game.lastFetched &&
-          Date.now() -
-            new Date(game.lastFetched).getTime() <
-            THIRTY_DAYS
+      const escapedQuery = query.replace(
+        /[.*+?^${}()|[\]\\]/g,
+        "\\$&"
       );
 
-    if (isFresh) {
-      return NextResponse.json(existingGames);
-    }
+      const existingGames = await Game.find({
+        name: { $regex: escapedQuery, $options: "i" },
+      })
+        .sort({ igdbRating: -1 })
+        .limit(10)
+        .lean();
 
-    const igdbGames = await searchIGDBGames(query);
+      const isFresh =
+        existingGames.length > 0 &&
+        existingGames.every(
+          (game) =>
+            game.lastFetched &&
+            Date.now() -
+              new Date(game.lastFetched).getTime() <
+              THIRTY_DAYS
+        );
 
-    const cleanedGames = igdbGames
-      .filter((game: any) => game.coverImage).sort( (a: any, b: any) =>
-          (b.igdbRating ?? 0) - (a.igdbRating ?? 0)
-      )
-      .slice(0, 10);
+      if (isFresh) {
+        return existingGames;
+      }
 
-    if (cleanedGames.length > 0) {
-      await Game.bulkWrite(
-        cleanedGames.map((game: any) => ({
-          updateOne: {
-            filter: { igdbId: game.igdbId },
+      const igdbGames = await searchIGDBGames(query);
 
-            update: {
-              $set: {
-                ...game,
-                lastFetched: new Date(),
+      const cleanedGames = igdbGames
+        .filter((game: any) => game.coverImage)
+        .sort(
+          (a: any, b: any) =>
+            (b.igdbRating ?? 0) - (a.igdbRating ?? 0)
+        )
+        .slice(0, 10);
+
+      if (cleanedGames.length > 0) {
+        await Game.bulkWrite(
+          cleanedGames.map((game: any) => ({
+            updateOne: {
+              filter: { igdbId: game.igdbId },
+              update: {
+                $set: {
+                  ...game,
+                  lastFetched: new Date(),
+                },
               },
+              upsert: true,
             },
-            upsert: true,
-          },
-        }))
-      );
-    }
+          }))
+        );
+      }
 
-    const savedGames = await Game.find({
-      igdbId: {
-        $in: cleanedGames.map((game: any) => game.igdbId),
-      },
-    })
-      .sort({ igdbRating: -1 })
-      .lean();
+      const savedGames = await Game.find({
+        igdbId: {
+          $in: cleanedGames.map((game: any) => game.igdbId),
+        },
+      })
+        .sort({ igdbRating: -1 })
+        .lean();
 
-    return NextResponse.json(savedGames);
+      return savedGames;
+    };
 
+    const games = await cachedSearch(query, load);
+    return NextResponse.json(await overlayStats(games));
   } catch (error) {
-    console.error(
-      "Error in GET /api/games/search:",
-      error
-    );
+    console.error("Error in GET /api/games/search:", error);
 
     return NextResponse.json(
       { error: "Something went wrong" },

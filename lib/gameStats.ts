@@ -73,23 +73,34 @@ async function readStats(ids: number[]): Promise<Map<number, StatsView>> {
   const out = new Map<number, StatsView>();
   const r = client();
   if (!r || ids.length === 0) return out;
+
   try {
-    const names = ["init", ...FIELDS];
+    const names = ["init", ...FIELDS]; // init, n, s
     const fields = ids.flatMap((id) => names.map((k) => `${id}:${k}`));
-    const v = await r.hmget<Record<string, string | null>>(STATS, ...fields);
+    /*                                  BuG->That was Fixed
+    // automaticDeserialization is false, so hmget returns an array
+    // in the same order as `fields`, not an object
+    */
+    const v = (await r.hmget(STATS, ...fields)) as unknown as
+      | (string | null)[]
+      | null;
     if (!v) return out;
-    for (const id of ids) {
-      if (!v[`${id}:init`]) continue; // never seeded -> keep the DB values
-      const n = Number(v[`${id}:n`]) || 0;
-      const s = Number(v[`${id}:s`]) || 0;
+
+    ids.forEach((id, i) => {
+      const start = i * names.length;
+      const [init, rawN, rawS] = v.slice(start, start + names.length);
+      if (!init) return; // never seeded -> keep the DB values
+      const n = Number(rawN) || 0;
+      const s = Number(rawS) || 0;
       out.set(id, {
         reviewCount: n,
         averageRating: n > 0 ? Math.round((s / n) * 100) / 100 : 0,
       });
-    }
+    });
   } catch (err) {
     trip(err);
   }
+
   return out;
 }
 

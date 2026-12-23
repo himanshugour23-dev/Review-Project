@@ -17,6 +17,9 @@ pnpm-debug.log*
 .env.production
 .env*.local
 
+.env*
+loadtest/tokens.json
+loadtest/games.json
 
 .vercel/
 loadtest.js

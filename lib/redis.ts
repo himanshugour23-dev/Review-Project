@@ -5,7 +5,7 @@ const url  = process.env.UPSTASH_REDIS_REST_URL!
 const token = process.env.UPSTASH_REDIS_REST_TOKEN!
 
 export const redis: Redis | null =
-  url && token
+  url && token && process.env.CACHE_DISABLED !== "1"
     ? new Redis({
         url,
         token,

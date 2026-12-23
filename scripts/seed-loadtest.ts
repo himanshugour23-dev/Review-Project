@@ -19,9 +19,16 @@ const oid = () => new mongoose.Types.ObjectId();
 const skew = (n: number) => Math.floor(n * Math.pow(Math.random(), 2)); // popular items get more rows
 const rating = () => (1 + Math.floor(Math.random() * 10)) / 2;
 
-async function insert(model: { collection: mongoose.Collection }, docs: any[]) {
+async function insert(model: { collection: mongoose.Collection }, docs: any[], label: string) {
   for (let i = 0; i < docs.length; i += 5000) {
-    await model.collection.insertMany(docs.slice(i, i + 5000), { ordered: false });
+    try {
+      await model.collection.insertMany(docs.slice(i, i + 5000), { ordered: false });
+    } catch (e: any) {
+      const first = e.writeErrors?.[0];
+      console.error(`FAILED inserting ${label}: ${e.writeErrors?.length ?? "?"} write errors`);
+      console.error(first?.err?.errmsg ?? first?.errmsg ?? e.message);
+      process.exit(1);
+    }
   }
 }
 
@@ -60,7 +67,7 @@ async function main() {
     similarGames: [],
     igdbDetails: { dlc: [] },
   }));
-  await insert(IGDBGame, games);
+ await insert(IGDBGame, games, "games");
   console.log("games done");
 
   
@@ -72,7 +79,7 @@ async function main() {
     email: `lt-${i}@loadtest.invalid`,
     avatar: "",
   }));
-  await insert(User, users);
+  await insert(User, users, "users");
   console.log("users done");
 
   const seen = new Set<string>();
@@ -93,7 +100,7 @@ async function main() {
       updatedAt: now,
     });
   }
-  await insert(Review, reviews);
+  await insert(Review, reviews, "reviews");
   console.log("reviews done");
 
   const rs = new Set<string>();
@@ -113,7 +120,7 @@ async function main() {
       updatedAt: now,
     });
   }
-  await insert(ReviewReaction, reactions);
+  await insert(ReviewReaction, reactions, "reactions");
   console.log("reactions done");
 
   // game averages from the seeded reviews

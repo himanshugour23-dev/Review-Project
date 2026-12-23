@@ -25,7 +25,11 @@ const params = (name, token) => ({
 });
 const ok = (res) => {
   const good = check(res, { "status 200": (r) => r.status === 200 });
-  if (!good) console.error(`FAIL ${res.status} ${res.request.method} ${res.url.replace(BASE, "").slice(0, 70)}`);
+  if (!good) {
+    console.error(
+      `FAIL ${res.status} ${res.error_code || ""} ${res.error || ""} ${res.request.method} ${res.url.replace(BASE, "").slice(0, 70)}`
+    );
+  }
   return good;
 };
 

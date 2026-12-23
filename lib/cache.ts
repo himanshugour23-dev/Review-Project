@@ -42,7 +42,7 @@ export function defer(fn: () => Promise<unknown>) {
 // Simple counters so you can report a hit ratio: HGETALL v1:metrics:<name>
 // Off by default: each counter is one extra Redis command (matters on Upstash's
 // free 500K commands/month). Set CACHE_METRICS=1 while benchmarking.
-function bump(name: string, field: "hit" | "miss" | "stale") {
+export function bump(name: string, field: "hit" | "miss" | "stale") {
   if (process.env.CACHE_METRICS !== "1") return;
   const r = client();
   if (!r) return;

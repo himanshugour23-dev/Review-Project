@@ -1,4 +1,4 @@
-import { client, trip, defer, dedupe, VERSION } from "./cache";
+import { client, trip, defer,bump ,  dedupe, VERSION } from "./cache";
 
 export const GAME_TTL = 24 * 60 * 60; // 1 day
 export const COMMENTS_TTL = 5 * 60; // 5 minutes
@@ -22,6 +22,7 @@ export async function cachedGame<T>(
   try {
     const raw = await r.get<string>(key);
     if (raw) {
+       bump("game", "hit");
       // refresh recency so frequently opened games stay inside the newest 300
       defer(() => r.zadd(RECENT, { score: Date.now(), member: String(id) }));
       return JSON.parse(raw) as T;
@@ -31,6 +32,8 @@ export async function cachedGame<T>(
     return load();
   }
 
+
+   bump("game", "miss");
   // Miss: concurrent requests for the same game share one load
   const data = await dedupe(key, load);
   if (data && shouldCache(data)) {
@@ -88,13 +91,17 @@ export async function cachedComments<T>(
   const key = commentsKey(gameId);
 
   try {
+      bump("comments", "hit");
     const raw = await r.get<string>(key);
+
     if (raw) return JSON.parse(raw) as T;
   } catch (err) {
     trip(err);
     return load();
   }
 
+
+    bump("comments", "miss");
   const data = await dedupe(key, load);
   try {
     await r.set(key, JSON.stringify(data), { ex: COMMENTS_TTL });

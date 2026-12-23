@@ -38,8 +38,8 @@ const ramp = (exec, share) => ({
   exec,
   timeUnit: "1s",
   startRate: 1,
-  preAllocatedVUs: 20,
-  maxVUs: 100,
+  preAllocatedVUs: 50,
+  maxVUs: 400,
   stages: [
     { target: Math.max(1, Math.round(RATE * share)), duration: "2m" },
     { target: Math.max(1, Math.round(RATE * share)), duration: __ENV.HOLD || "10m" },

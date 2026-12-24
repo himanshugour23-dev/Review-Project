@@ -30,23 +30,27 @@ The platform focuses on game discovery, user-generated content, data integrity, 
 - Preserved existing review documents and user-generated content while updating their associated game IDs.
 - Created a backup of original review-to-game references before migration.
 
-### ⚡ API Integration & MongoDB Caching
+### ⚡ API Integration & Three-Tier Caching
 
-**Original RAWG caching implementation:**
+Game data is read through three tiers: **Redis → MongoDB → IGDB**.
 
-- Designed and implemented a MongoDB-backed caching layer around the RAWG API.
-- Checked MongoDB for existing game data before making external API requests.
-- Fetched data from RAWG when the required information was not already available locally.
-- Persisted fetched game information in MongoDB to reduce redundant external requests.
-- Used the growing local game database to support richer Browse and Discover experiences.
-- Reported a 50% reduction in redundant API calls and approximately 200 ms improvement in repeat-search latency.
+- **IGDB:** primary game data provider, authenticated with Twitch OAuth 2.0 (replaced RAWG).
+- **MongoDB:** persists IGDB records with 30-day freshness checks, so the external API is not called on every request.
+- **Redis (Upstash):** caches hot reads in front of MongoDB.
+  - Game data: the 300 most recently opened games, for 1 day.
+  - Review lists: 5 minutes, invalidated when a review changes.
+  - Browse and Discover: first 2 pages, stale-while-revalidate.
+  - Search: recent terms for 1 day (empty results for 5 minutes).
+- **Stampede protection:** concurrent misses for the same data share one load.
+- **Fallback:** if Redis fails, requests skip it for 30 seconds and go to MongoDB.
 
-**IGDB integration:**
+### 📊 Write-Behind Rating Counters
 
-- Replaced RAWG with IGDB as the primary game data provider.
-- Integrated Twitch OAuth 2.0 authentication for IGDB API access.
-- Introduced a dedicated IGDB schema with support for expanded game metadata.
-- Persisted IGDB game records in MongoDB.
+- Ratings update atomic Redis counters instead of recalculating on every write.
+- Changed games are flushed to MongoDB in batches, triggered by new ratings at most once every 60 seconds.
+- A QStash-scheduled job (`/api/cron/flush-stats`, every 5 minutes) catches anything left over.
+- Review documents themselves are written directly to MongoDB.
+
 
 ### 🔐 Authentication & Role-Based Access Control
 
@@ -123,12 +127,14 @@ Implemented a two-stage avatar moderation pipeline.
 - Twitch OAuth 2.0 for IGDB API authentication
 - Role-Based Access Control (RBAC)
 
-### Database
+### Database & Caching
 - MongoDB
 - Mongoose
+- Redis (Upstash)
 
 ### External Services
 - IGDB API
+- Upstash QStash
 - Twitch OAuth 2.0
 - Razorpay Payment Gateway
 - Gemini API
@@ -139,6 +145,7 @@ Implemented a two-stage avatar moderation pipeline.
 - GitHub
 - Postman
 - Vercel
+- Grafana k6
 
 ---
 
@@ -153,6 +160,7 @@ Baclogged uses MongoDB to persist user information, game records, reviews, repor
 - **Identity:** Authentication, user profiles, and personal collections.
 - **Payments:** Checkout, Razorpay order creation, payment verification, and Premium access.
 - **Game Data:** IGDB API integration and persistent game records.
+- **Caching:** Redis cache, rating counters, and scheduled flush.
 
 ### Application Architecture Diagram
 
@@ -179,6 +187,8 @@ subgraph group_games["Game discovery"]
   node_game_lists["Browse and search APIs<br/>[route.ts]"]
   node_igdb_client["IGDB integration<br/>[igdb.ts]"]
   node_game_model[("IGDB game records<br/>[igdbGames.ts]")]
+  node_redis[("Redis cache and counters<br/>[cache.ts]")]
+  node_flush_api["Rating flush job<br/>[route.ts]"]
 end
 
 subgraph group_community["Community and moderation"]
@@ -209,9 +219,16 @@ subgraph group_commerce["Premium and payments"]
 end
 
 node_user(("Player"))
+node_qstash{{"QStash"}}
 node_cloudinary{{"Cloudinary"}}
 
 node_user -->|"opens"| node_home
+node_game_routes -->|"reads through"| node_redis
+node_game_lists -->|"reads through"| node_redis
+node_reviews_api -->|"updates counters"| node_redis
+node_qstash -->|"every 5 minutes"| node_flush_api
+node_flush_api -->|"reads counters"| node_redis
+node_flush_api -->|"writes rating stats"| node_game_model
 node_home -->|"renders"| node_features
 node_user -->|"browses"| node_browse_ui
 node_user -->|"discovers"| node_discover_ui
@@ -248,6 +265,8 @@ node_checkout_button -.->|"requests order"| node_order_api
 node_callback_api -->|"records payment"| node_payment_model
 node_callback_api -->|"grants premium"| node_user_model
 
+click node_redis "https://github.com/himanshugour23-dev/review-project/blob/main/lib/cache.ts"
+click node_flush_api "https://github.com/himanshugour23-dev/review-project/blob/main/app/api/cron/flush-stats/route.ts"
 click node_home "https://github.com/himanshugour23-dev/review-project/blob/main/homeComponents/HomePage.tsx"
 click node_features "https://github.com/himanshugour23-dev/review-project/blob/main/homeComponents/FeatureOverview.tsx"
 click node_navbar "https://github.com/himanshugour23-dev/review-project/blob/main/components/Navbar.tsx"
@@ -289,7 +308,7 @@ classDef toneRose fill:#ffe4e6,stroke:#e11d48,stroke-width:1.5px,color:#881337
 classDef toneIndigo fill:#e0e7ff,stroke:#4f46e5,stroke-width:1.5px,color:#312e81
 classDef toneTeal fill:#ccfbf1,stroke:#0f766e,stroke-width:1.5px,color:#134e4a
 class node_home,node_features,node_navbar,node_network,node_maintenance,node_game_loading toneBlue
-class node_browse_ui,node_discover_ui,node_game_page,node_creator_page,node_game_routes,node_game_lists,node_igdb_client,node_game_model toneAmber
+class node_redis,node_flush_api,node_browse_ui,node_discover_ui,node_game_page,node_creator_page,node_game_routes,node_game_lists,node_igdb_client,node_game_model toneAmber
 class node_reviews_api,node_review_model,node_reaction_api,node_reaction_model,node_report_api,node_report_model,node_admin_queue,node_admin_api toneMint
 class node_auth,node_user_model,node_profile_page,node_avatar_api,node_webhook toneRose
 class node_checkout_page,node_checkout_button,node_order_api,node_callback_api,node_payment_model,node_user,node_cloudinary toneIndigo
@@ -358,10 +377,36 @@ The migration from RAWG to IGDB involved:
 
 ---
 
+## 📈 Performance & Load Testing
+
+Tested with Grafana k6 from a single client against an isolated Vercel staging deployment on free-tier services, seeded with synthetic data (10K games, 5K users, 100K reviews, 300K reactions).
+
+**Game page, one user, 25 games (median / p95)**
+
+| Source | Median | p95 |
+|---|---|---|
+| IGDB (first load) | 1.64 s | 3.87 s |
+| MongoDB | 56 ms | 104 ms |
+| Redis | 59 ms | 90 ms |
+
+**Mixed read/write traffic at 30 req/s**
+
+| Setup | Median | p95 | Failed requests |
+|---|---|---|---|
+| With Redis (3 min hold) | 69 ms | 155 ms | 0% |
+| Without Redis (2 min hold) | 918 ms | 20.9 s | 0% (1,333 iterations dropped) |
+
+- Cache hit ratios: Browse 99.9%, Discover 99.4%, Search 98.4% (cached pages and a small set of search terms), game page 19% with widely spread synthetic traffic.
+- Rating consistency: a full recount across 10K games showed 0 drift.
+- Test scripts are on the [`loadtest`](https://github.com/himanshugour23-dev/Review-Project/tree/loadtest) branch.
+
+---
+
 ## 🚀 Project Highlights
 
 - Built a full-stack game review and collection platform used by 50+ users.
 - Implemented MongoDB-backed caching for the RAWG API, reporting 50% fewer redundant API calls and approximately 200 ms lower repeat-search latency.
+- Added Redis caching and write-behind rating counters, load-tested with k6.
 - Migrated the game data infrastructure from RAWG to IGDB while preserving existing user reviews.
 - Integrated secure Razorpay payment processing.
 - Developed database-level integrity mechanisms for reviews and ratings.

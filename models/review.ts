@@ -41,7 +41,7 @@ const ReviewSchema = new Schema<IReview>(
 
 
 ReviewSchema.index({ userId: 1, gameId: 1 }, { unique: true });
-
+ReviewSchema.index({ gameId: 1, createdAt: -1 });
 const Review: Model<IReview> =
   models.Review || mongoose.model<IReview>("Review", ReviewSchema);
 

@@ -169,149 +169,97 @@ The diagram below maps the main user-facing experiences to their API routes, ext
 ```mermaid
 flowchart TD
 
-subgraph group_experience["User experience"]
-  node_home["Home experience<br/>[HomePage.tsx]"]
-  node_features["Feature overview"]
-  node_navbar["Navigation<br/>[Navbar.tsx]"]
-  node_network["Network warning"]
-  node_maintenance["Maintenance screen<br/>[DinoRunner.tsx]"]
-  node_game_loading["Game loading UI<br/>[SleepLoader.tsx]"]
+subgraph ui["Frontend"]
+  home["Home page"]
+  lists["Browse and Discover pages"]
+  nav["Navbar search"]
+  game["Game and Creators pages"]
+  profile["Profile pages"]
+  checkout["Checkout"]
+  admin["Admin reports page"]
 end
 
-subgraph group_games["Game discovery"]
-  node_browse_ui["Browse games<br/>[page.tsx]"]
-  node_discover_ui["Discover games<br/>[DiscoverClient.tsx]"]
-  node_game_page["Game details<br/>[page.tsx]"]
-  node_creator_page["Creator details<br/>[page.tsx]"]
-  node_game_routes["Game API<br/>[route.ts]"]
-  node_game_lists["Browse and search APIs<br/>[route.ts]"]
-  node_igdb_client["IGDB integration<br/>[igdb.ts]"]
-  node_game_model[("IGDB game records<br/>[igdbGames.ts]")]
-  node_redis[("Redis cache and counters<br/>[cache.ts]")]
-  node_flush_api["Rating flush job<br/>[route.ts]"]
+subgraph api["API routes"]
+  homeApi["Home API"]
+  listApi["Browse and Discover APIs"]
+  searchApi["Search API"]
+  gameApi["Game and Creators APIs"]
+  reviewApi["Reviews API"]
+  reactionApi["Reactions API"]
+  reportApi["Reports API"]
+  adminApi["Admin reports API"]
+  userApi["User, favourites and avatar APIs"]
+  authApi["NextAuth"]
+  payApi["Checkout, order and callback APIs"]
+  webhookApi["Cloudinary webhook"]
+  flushApi["Flush stats cron API"]
 end
 
-subgraph group_community["Community and moderation"]
-  node_reviews_api["Review API<br/>[route.ts]"]
-  node_review_model[("Reviews<br/>[review.ts]")]
-  node_reaction_api["Reaction API<br/>[route.ts]"]
-  node_reaction_model[("Review reactions<br/>[reviewReaction.ts]")]
-  node_report_api["Report submission<br/>[route.ts]"]
-  node_report_model[("Reports<br/>[report.ts]")]
-  node_admin_queue["Moderation queue<br/>[page.tsx]"]
-  node_admin_api["Admin report API<br/>[route.ts]"]
+subgraph cacheLayer["Caching logic"]
+  pageCache["List and search cache<br/>cache.ts"]
+  gameCache["Game and review cache<br/>gameCache.ts"]
+  stats["Rating counters<br/>gameStats.ts"]
 end
 
-subgraph group_identity["Identity and profiles"]
-  node_auth["Authentication<br/>[auth.ts]"]
-  node_user_model[("User profiles<br/>[User.ts]")]
-  node_profile_page["Personal collection<br/>[page.tsx]"]
-  node_avatar_api["Avatar upload<br/>[route.ts]"]
-  node_webhook["Avatar moderation webhook<br/>[route.ts]"]
-end
+redis[("Upstash Redis")]
+mongo[("MongoDB<br/>users, games, reviews, reactions, reports, payments")]
 
-subgraph group_commerce["Premium and payments"]
-  node_checkout_page["Checkout details<br/>[page.tsx]"]
-  node_checkout_button["Razorpay checkout"]
-  node_order_api["Order creation<br/>[route.ts]"]
-  node_callback_api["Payment callback<br/>[route.ts]"]
-  node_payment_model[("Payments<br/>[payment.ts]")]
-end
+igdb{{"IGDB and Twitch OAuth"}}
+qstash{{"Upstash QStash"}}
+razorpay{{"Razorpay"}}
+gemini{{"Gemini API"}}
+cloudinary{{"Cloudinary and Rekognition"}}
+oauth{{"Google and GitHub OAuth"}}
 
-node_user(("Player"))
-node_qstash{{"QStash"}}
-node_cloudinary{{"Cloudinary"}}
+home --> homeApi
+lists --> listApi
+nav --> searchApi
+game -->|"game details and reviews"| gameApi
+game -->|"write review"| reviewApi
+game -->|"like or dislike"| reactionApi
+game -->|"report review"| reportApi
+game -->|"add favourite"| userApi
+profile --> userApi
+checkout --> payApi
+checkout -->|"payment window"| razorpay
+admin --> adminApi
 
-node_user -->|"opens"| node_home
-node_game_routes -->|"reads through"| node_redis
-node_game_lists -->|"reads through"| node_redis
-node_reviews_api -->|"updates counters"| node_redis
-node_qstash -->|"every 5 minutes"| node_flush_api
-node_flush_api -->|"reads counters"| node_redis
-node_flush_api -->|"writes rating stats"| node_game_model
-node_home -->|"renders"| node_features
-node_user -->|"browses"| node_browse_ui
-node_user -->|"discovers"| node_discover_ui
-node_discover_ui -->|"renders"| node_navbar
-node_browse_ui -.->|"requests listings"| node_game_lists
-node_discover_ui -->|"requests discovery"| node_game_lists
-node_user -->|"opens title"| node_game_page
-node_game_page -->|"renders"| node_game_loading
-node_game_page -.->|"requests details"| node_game_routes
-node_game_routes -->|"reads and updates"| node_game_model
-node_game_routes -->|"fetches metadata"| node_igdb_client
-node_user -->|"explores creators"| node_creator_page
-node_user -->|"submits review"| node_reviews_api
-node_reviews_api -->|"creates or updates"| node_review_model
-node_reviews_api -->|"updates rating stats"| node_game_model
-node_user -->|"reacts"| node_reaction_api
-node_reaction_api -->|"creates or updates"| node_reaction_model
-node_user -->|"reports review"| node_report_api
-node_report_api -->|"creates report"| node_report_model
-node_report_api -->|"checks existence"| node_review_model
-node_admin_queue -.->|"manages reports"| node_admin_api
-node_admin_api -.->|"reviews reports"| node_report_model
-node_user -->|"signs in"| node_auth
-node_auth -->|"loads identity"| node_user_model
-node_user -->|"manages collection"| node_profile_page
-node_user -->|"uploads avatar"| node_avatar_api
-node_avatar_api -.->|"uploads image"| node_cloudinary
-node_cloudinary -->|"sends moderation event"| node_webhook
-node_webhook -->|"deletes flagged image"| node_cloudinary
-node_webhook -->|"clears avatar"| node_user_model
-node_user -->|"starts subscription"| node_checkout_page
-node_checkout_page -->|"renders"| node_checkout_button
-node_checkout_button -.->|"requests order"| node_order_api
-node_callback_api -->|"records payment"| node_payment_model
-node_callback_api -->|"grants premium"| node_user_model
+homeApi --> mongo
+listApi --> pageCache
+listApi --> stats
+searchApi --> pageCache
+searchApi --> stats
+searchApi --> mongo
+searchApi -->|"fallback"| igdb
+listApi --> mongo
+gameApi --> gameCache
+gameApi --> stats
+gameApi --> mongo
+gameApi -->|"missing or stale data"| igdb
+reviewApi --> mongo
+reviewApi -->|"invalidate"| gameCache
+reviewApi -->|"update counters"| stats
+reactionApi --> mongo
+reportApi --> mongo
+adminApi --> mongo
+userApi --> mongo
+authApi --> mongo
+authApi --> oauth
+payApi --> mongo
+payApi --> razorpay
 
-click node_redis "https://github.com/himanshugour23-dev/review-project/blob/main/lib/cache.ts"
-click node_flush_api "https://github.com/himanshugour23-dev/review-project/blob/main/app/api/cron/flush-stats/route.ts"
-click node_home "https://github.com/himanshugour23-dev/review-project/blob/main/homeComponents/HomePage.tsx"
-click node_features "https://github.com/himanshugour23-dev/review-project/blob/main/homeComponents/FeatureOverview.tsx"
-click node_navbar "https://github.com/himanshugour23-dev/review-project/blob/main/components/Navbar.tsx"
-click node_network "https://github.com/himanshugour23-dev/review-project/blob/main/components/NetworkWarningPopup.tsx"
-click node_maintenance "https://github.com/himanshugour23-dev/review-project/blob/main/components/DinoRunner.tsx"
-click node_game_loading "https://github.com/himanshugour23-dev/review-project/blob/main/components/SleepLoader.tsx"
-click node_browse_ui "https://github.com/himanshugour23-dev/review-project/blob/main/app/browse/page.tsx"
-click node_discover_ui "https://github.com/himanshugour23-dev/review-project/blob/main/app/discover/DiscoverClient.tsx"
-click node_game_page "https://github.com/himanshugour23-dev/review-project/blob/main/app/game/%5Bslug%5D/page.tsx"
-click node_creator_page "https://github.com/himanshugour23-dev/review-project/blob/main/app/game/%5Bslug%5D/creators/page.tsx"
-click node_game_routes "https://github.com/himanshugour23-dev/review-project/blob/main/app/api/games/%5Bslug%5D/route.ts"
-click node_game_lists "https://github.com/himanshugour23-dev/review-project/blob/main/app/api/games/browse/route.ts"
-click node_igdb_client "https://github.com/himanshugour23-dev/review-project/blob/main/lib/igdb.ts"
-click node_game_model "https://github.com/himanshugour23-dev/review-project/blob/main/models/igdbGames.ts"
-click node_reviews_api "https://github.com/himanshugour23-dev/review-project/blob/main/app/api/reviews/route.ts"
-click node_review_model "https://github.com/himanshugour23-dev/review-project/blob/main/models/review.ts"
-click node_reaction_api "https://github.com/himanshugour23-dev/review-project/blob/main/app/api/reactions/route.ts"
-click node_reaction_model "https://github.com/himanshugour23-dev/review-project/blob/main/models/reviewReaction.ts"
-click node_report_api "https://github.com/himanshugour23-dev/review-project/blob/main/app/api/reports/route.ts"
-click node_report_model "https://github.com/himanshugour23-dev/review-project/blob/main/models/report.ts"
-click node_admin_queue "https://github.com/himanshugour23-dev/review-project/blob/main/app/admin/reports/page.tsx"
-click node_admin_api "https://github.com/himanshugour23-dev/review-project/blob/main/app/api/admin/reports/route.ts"
-click node_auth "https://github.com/himanshugour23-dev/review-project/blob/main/lib/auth.ts"
-click node_user_model "https://github.com/himanshugour23-dev/review-project/blob/main/models/User.ts"
-click node_profile_page "https://github.com/himanshugour23-dev/review-project/blob/main/app/user/me/page.tsx"
-click node_avatar_api "https://github.com/himanshugour23-dev/review-project/blob/main/app/api/user/me/avatar/route.ts"
-click node_webhook "https://github.com/himanshugour23-dev/review-project/blob/main/app/api/cloudinary-webhook/route.ts"
-click node_checkout_page "https://github.com/himanshugour23-dev/review-project/blob/main/app/checkoutPageDetails/page.tsx"
-click node_checkout_button "https://github.com/himanshugour23-dev/review-project/blob/main/components/RazorpayCheckoutButton.tsx"
-click node_order_api "https://github.com/himanshugour23-dev/review-project/blob/main/app/api/payment/create-order/route.ts"
-click node_callback_api "https://github.com/himanshugour23-dev/review-project/blob/main/app/api/payment/callback/route.ts"
-click node_payment_model "https://github.com/himanshugour23-dev/review-project/blob/main/models/payment.ts"
+userApi -->|"screen avatar"| gemini
+userApi -->|"upload avatar"| cloudinary
+cloudinary -->|"moderation result"| webhookApi
+webhookApi -->|"delete flagged image"| cloudinary
+webhookApi --> mongo
 
-classDef toneNeutral fill:#f8fafc,stroke:#334155,stroke-width:1.5px,color:#0f172a
-classDef toneBlue fill:#dbeafe,stroke:#2563eb,stroke-width:1.5px,color:#172554
-classDef toneAmber fill:#fef3c7,stroke:#d97706,stroke-width:1.5px,color:#78350f
-classDef toneMint fill:#dcfce7,stroke:#16a34a,stroke-width:1.5px,color:#14532d
-classDef toneRose fill:#ffe4e6,stroke:#e11d48,stroke-width:1.5px,color:#881337
-classDef toneIndigo fill:#e0e7ff,stroke:#4f46e5,stroke-width:1.5px,color:#312e81
-classDef toneTeal fill:#ccfbf1,stroke:#0f766e,stroke-width:1.5px,color:#134e4a
-class node_home,node_features,node_navbar,node_network,node_maintenance,node_game_loading toneBlue
-class node_redis,node_flush_api,node_browse_ui,node_discover_ui,node_game_page,node_creator_page,node_game_routes,node_game_lists,node_igdb_client,node_game_model toneAmber
-class node_reviews_api,node_review_model,node_reaction_api,node_reaction_model,node_report_api,node_report_model,node_admin_queue,node_admin_api toneMint
-class node_auth,node_user_model,node_profile_page,node_avatar_api,node_webhook toneRose
-class node_checkout_page,node_checkout_button,node_order_api,node_callback_api,node_payment_model,node_user,node_cloudinary toneIndigo
+pageCache --> redis
+gameCache --> redis
+stats --> redis
+stats -->|"batched writes"| mongo
+qstash -->|"every 5 minutes"| flushApi
+flushApi --> stats
 ```
 
 ### Database Collections
